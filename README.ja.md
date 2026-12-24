@@ -1,14 +1,17 @@
-# FUNBREW PDF PHP SDK
+# PDFBrew PHP SDK
 
-FUNBREW PDF APIのPHPクライアントライブラリです。
+PDFBrew APIのPHPクライアントライブラリです。
 
 ## インストール
 
-このパッケージは Packagist ではなく GitHub から直接配布しています。`composer.json` にリポジトリを追加してインストールしてください。
+```bash
+composer require funbrew/pdf-php:^1.4
+```
+
+パッケージが見つからないと表示されたら、先に GitHub のリポジトリを追加してから、もう一度実行してください。
 
 ```bash
 composer config repositories.funbrew-pdf-php vcs https://github.com/FUNBREW/funbrew-pdf-php
-composer require funbrew/pdf-php:^1.2
 ```
 
 ## 使い方
@@ -155,6 +158,62 @@ echo $result['data']['savings_percent'] . '%';
 $result = $pdf->compress('uuid.pdf', 'low');
 ```
 
+## 用紙サイズ・ヘッダー・フッター
+
+用紙の幅と高さは mm で指定します（20〜1200。必ず両方。`page-size`・`orientation` とは同時に使えません）。ヘッダーとフッターは文字だけで、左（`left`）・中央（`center`）・右（`right`）に各200文字まで入れられます。`{page}` はページ番号、`{total}` は総ページ数になります。
+
+```php
+$label = $pdf->fromHtml('<h1>Label</h1>', [
+    'options' => ['page-width' => 62, 'page-height' => 80, 'margin-top' => 5, 'margin-bottom' => 5],
+]);
+
+$report = $pdf->fromHtml('<h1>Report</h1>', [
+    'options' => ['page-size' => 'A4', 'header-right' => 'CONFIDENTIAL', 'footer-center' => '{page} / {total}'],
+]);
+```
+
+## テンプレートの繰り返しと明細
+
+`{{#each rows}} ... {{/each}}` で繰り返す変数は、配列で渡します。type が `line_items` の変数を配列で渡すと、小計・消費税・合計を行から計算します。各行は `description` と、`amount` か `unit_price` のどちらかが必須です。
+
+```php
+$list = $pdf->fromTemplate('price-list', [
+    'rows' => [['label' => 'A', 'value' => '100'], ['label' => 'B', 'value' => '200']],
+]);
+
+$invoice = $pdf->fromTemplate('invoice', [
+    'company_name' => 'Sample Inc.',
+    'invoice_number' => 'INV-2026-001',
+    'date' => '2026-11-30',
+    'issuer_name' => 'Your Company Inc.',
+    'items' => [
+        ['description' => 'Maintenance', 'quantity' => 2, 'unit' => 'h', 'unit_price' => 25000],
+        ['description' => 'Lunch boxes', 'amount' => 5000, 'tax_rate' => 8],
+    ],
+]);
+```
+
+## 一括生成でテンプレートを使う
+
+1回に100件までです。1件でも誤りがあると、422 を返して全件を受け付けません。
+
+```php
+$batch = $pdf->batch([
+    ['type' => 'template', 'template' => 'price-list', 'reference' => 'list-1', 'variables' => ['rows' => [['label' => 'A', 'value' => '100']]]],
+    ['type' => 'template', 'template' => 'price-list', 'reference' => 'list-2', 'variables' => ['rows' => [['label' => 'B', 'value' => '200']]]],
+]);
+$status = $pdf->batchStatus($batch['data']['batch_id']);
+```
+
+## 送り直しても二重に作らない
+
+PDF を作る・加工するメソッドに `idempotency_key` を渡すと、24時間以内に同じ値で同じ内容を送り直しても、新しく作らずに最初の結果を返します（月の件数にも数えません）。値は PDF ごとに変えてください。文字の取り出しでは使えません（渡しても無視されます）。
+
+```php
+$pdf->fromHtml('<h1>Invoice</h1>', ['idempotency_key' => 'invoice-2026-001']);
+$pdf->batch($items, ['idempotency_key' => 'batch-2026-11']);
+```
+
 ## オプション
 
 ```php
@@ -165,4 +224,18 @@ $result = $pdf->fromHtml('<h1>Hello</h1>', [
     'password' => 'secret',
     'watermark' => 'CONFIDENTIAL',
 ]);
+```
+
+## エラー処理
+
+```php
+use Funbrew\Pdf\FunbrewException;
+
+try {
+    $result = $pdf->fromHtml('<h1>Hello</h1>');
+} catch (FunbrewException $e) {
+    echo $e->getMessage();  // エラーの内容
+    echo $e->getCode();     // HTTP ステータスコード
+    echo $e->errorCode;     // "monthly_limit" などの API の error の値（無ければ null）
+}
 ```

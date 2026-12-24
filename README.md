@@ -1,16 +1,19 @@
-# FUNBREW PDF PHP SDK
+# PDFBrew PHP SDK
 
-Official PHP client library for the [FUNBREW PDF API](https://pdf.funbrew.cloud).
+Official PHP client library for the [PDFBrew API](https://pdfbrew.dev).
 
 [日本語ドキュメント](README.ja.md)
 
 ## Installation
 
-This package is distributed via GitHub (not Packagist). Add the repository to your project, then require the package:
+```bash
+composer require funbrew/pdf-php:^1.4
+```
+
+If Composer cannot find the package, add the GitHub repository first, then run the command again:
 
 ```bash
 composer config repositories.funbrew-pdf-php vcs https://github.com/FUNBREW/funbrew-pdf-php
-composer require funbrew/pdf-php:^1.2
 ```
 
 ## Quick Start
@@ -157,6 +160,62 @@ echo $result['data']['savings_percent'] . '%';
 $result = $pdf->compress('uuid.pdf', 'low');
 ```
 
+## Paper Size, Header and Footer
+
+Sizes are in mm (20-1200, both required) and replace `page-size` and `orientation`. Header and footer are plain text, up to 200 characters per position (`left`, `center`, `right`). `{page}` is the page number and `{total}` the page count.
+
+```php
+$label = $pdf->fromHtml('<h1>Label</h1>', [
+    'options' => ['page-width' => 62, 'page-height' => 80, 'margin-top' => 5, 'margin-bottom' => 5],
+]);
+
+$report = $pdf->fromHtml('<h1>Report</h1>', [
+    'options' => ['page-size' => 'A4', 'header-right' => 'CONFIDENTIAL', 'footer-center' => '{page} / {total}'],
+]);
+```
+
+## Template Rows and Line Items
+
+Send an array for a variable repeated with `{{#each rows}} ... {{/each}}`. For a variable of type `line_items`, the subtotal, tax and total are calculated from the rows. Each row needs `description` and either `amount` or `unit_price`.
+
+```php
+$list = $pdf->fromTemplate('price-list', [
+    'rows' => [['label' => 'A', 'value' => '100'], ['label' => 'B', 'value' => '200']],
+]);
+
+$invoice = $pdf->fromTemplate('invoice', [
+    'company_name' => 'Sample Inc.',
+    'invoice_number' => 'INV-2026-001',
+    'date' => '2026-11-30',
+    'issuer_name' => 'Your Company Inc.',
+    'items' => [
+        ['description' => 'Maintenance', 'quantity' => 2, 'unit' => 'h', 'unit_price' => 25000],
+        ['description' => 'Lunch boxes', 'amount' => 5000, 'tax_rate' => 8],
+    ],
+]);
+```
+
+## Batch with Templates
+
+Up to 100 items per batch. If any item has an error, the whole batch is rejected with 422.
+
+```php
+$batch = $pdf->batch([
+    ['type' => 'template', 'template' => 'price-list', 'reference' => 'list-1', 'variables' => ['rows' => [['label' => 'A', 'value' => '100']]]],
+    ['type' => 'template', 'template' => 'price-list', 'reference' => 'list-2', 'variables' => ['rows' => [['label' => 'B', 'value' => '200']]]],
+]);
+$status = $pdf->batchStatus($batch['data']['batch_id']);
+```
+
+## Safe Retries
+
+Pass `idempotency_key` to any method that creates or processes a PDF. Sending the same request with the same key within 24 hours returns the first result instead of creating another PDF, and it is not counted again. Use a different key for each PDF. Not available for text extraction (the key is ignored).
+
+```php
+$pdf->fromHtml('<h1>Invoice</h1>', ['idempotency_key' => 'invoice-2026-001']);
+$pdf->batch($items, ['idempotency_key' => 'batch-2026-11']);
+```
+
 ## Options
 
 ```php
@@ -179,6 +238,7 @@ try {
 } catch (FunbrewException $e) {
     echo $e->getMessage();  // Error message
     echo $e->getCode();     // HTTP status code
+    echo $e->errorCode;     // API error value such as "monthly_limit", or null
 }
 ```
 
